@@ -1,0 +1,44 @@
+# Alternative CI/CD entrypoint if you prefer GitHub Actions to drive
+# Cloud Build (common when the source repo lives on GitHub rather than
+# Cloud Source Repositories). This simply authenticates and delegates to
+# the same cloudbuild.yaml so there's one pipeline definition, not two.
+name: Deploy Weather Pipeline API
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: pytest tests/ -v
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # for keyless Workload Identity Federation auth
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.CI_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Submit Cloud Build
+        run: |
+          gcloud builds submit \
+            --config=cicd/cloudbuild.yaml \
+            --project=${{ secrets.GCP_PROJECT_ID }} \
+            .

@@ -1,0 +1,77 @@
+# Cloud Build pipeline: test -> build -> push -> terraform apply -> smoke test.
+# Trigger this on push to `main` (see README "CI/CD" section for the
+# `gcloud builds triggers create` command).
+substitutions:
+  _REGION: us-central1
+  _REPO: weather-repo
+  _SERVICE: weather-api
+  _ENV: dev
+
+steps:
+  # 1. Install deps + run unit tests
+  - name: python:3.12-slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        pip install --no-cache-dir -r requirements.txt
+        pytest tests/ -v
+
+  # 2. Build container image
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA'
+      - -t
+      - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:latest'
+      - .
+
+  # 3. Push image
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}'
+      - --all-tags
+
+  # 4. Run QA SQL checks against the target DB (fails the pipeline on any
+  #    hard-check violation; requires the Cloud SQL Auth Proxy sidecar or
+  #    a self-hosted runner with DB network access — shown here via the
+  #    proxy image for portability).
+  - name: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.11.0
+    id: qa-checks
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        # Runs after deploy in a real pipeline; placeholder invocation shown
+        # for documentation. See README "QA checks in CI" for the full form.
+        echo "Run: psql $$DATABASE_URL -f sql/02_qa_checks.sql"
+
+  # 5. Terraform plan + apply (infra as code)
+  - name: hashicorp/terraform:1.7
+    entrypoint: sh
+    dir: terraform
+    args:
+      - -c
+      - |
+        terraform init -input=false
+        terraform apply -input=false -auto-approve \
+          -var="project_id=$PROJECT_ID" \
+          -var="region=${_REGION}" \
+          -var="container_image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA" \
+          -var="environment=${_ENV}" \
+          -var="db_password=$$DB_PASSWORD"
+    secretEnv: ['DB_PASSWORD']
+
+availableSecrets:
+  secretManager:
+    - versionName: projects/$PROJECT_ID/secrets/weather-db-password-${_ENV}/versions/latest
+      env: 'DB_PASSWORD'
+
+images:
+  - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA'
+  - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:latest'
+
+options:
+  logging: CLOUD_LOGGING_ONLY

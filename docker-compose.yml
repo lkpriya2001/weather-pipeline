@@ -1,0 +1,36 @@
+# Local development stack: Postgres + the API, wired together.
+# `docker compose up --build` gets you a working API at http://localhost:8080
+# with sql/01_create_tables.sql auto-applied on first boot.
+version: "3.9"
+
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: weather_app
+      POSTGRES_PASSWORD: localdevpassword
+      POSTGRES_DB: weather
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./sql:/docker-entrypoint-initdb.d
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U weather_app -d weather"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg2://weather_app:localdevpassword@db:5432/weather
+      PORT: 8080
+    ports:
+      - "8080:8080"
+
+volumes:
+  pgdata:

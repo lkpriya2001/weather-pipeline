@@ -1,0 +1,127 @@
+openapi: 3.0.3
+info:
+  title: Venue Weather Pipeline API
+  description: >
+    Fetches hourly historical/forecast weather for a venue from Open-Meteo
+    and persists it to the weather_hourly table.
+  version: "1.0.0"
+servers:
+  - url: https://weather-api-xxxxxxxx-uc.a.run.app
+    description: Cloud Run (production) — replace host with terraform output "cloud_run_url"
+  - url: http://localhost:8080
+    description: Local development
+
+paths:
+  /weather/fetch:
+    post:
+      operationId: fetchWeather
+      summary: Fetch weather for a venue and date range, and save it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WeatherFetchRequest'
+            examples:
+              default:
+                value:
+                  venue_id: 1
+                  start_date: "2025-06-01"
+                  end_date: "2025-06-07"
+      responses:
+        '200':
+          description: Weather data fetched and saved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WeatherFetchResponse'
+        '400':
+          description: Invalid input (bad date range, venue_id, etc.)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Venue not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: Upstream (Open-Meteo) error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal error (e.g. database write failed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /healthz:
+    get:
+      operationId: healthCheck
+      summary: Liveness/readiness probe
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+components:
+  schemas:
+    WeatherFetchRequest:
+      type: object
+      required: [venue_id, start_date, end_date]
+      properties:
+        venue_id:
+          type: integer
+          example: 1
+          description: Must reference an existing row in the venue table
+        start_date:
+          type: string
+          format: date
+          example: "2025-06-01"
+        end_date:
+          type: string
+          format: date
+          example: "2025-06-07"
+
+    WeatherFetchResponse:
+      type: object
+      properties:
+        status: { type: string, example: success }
+        venue_id: { type: integer, example: 1 }
+        venue_name: { type: string, example: Venue1 }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        hours_fetched: { type: integer, example: 168 }
+        rows_inserted: { type: integer, example: 168 }
+        rows_updated: { type: integer, example: 0 }
+
+    ErrorResponse:
+      type: object
+      properties:
+        status: { type: string, example: error }
+        error_code:
+          type: string
+          enum:
+            - DATE_OUT_OF_RANGE
+            - DATE_RANGE_TOO_LARGE
+            - VENUE_NOT_FOUND
+            - WEATHER_API_ERROR
+            - WEATHER_API_MALFORMED
+            - NO_DATA_RETURNED
+            - DB_WRITE_FAILED
+            - VALIDATION_ERROR
+        message:
+          type: string
+          example: "No venue with id=99."
